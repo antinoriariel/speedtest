@@ -533,7 +533,8 @@ function setVal(id, text) {
 
 function animateNumber(id, target, decimals, dur = 0.9) {
   return new Promise(resolve => {
-    const proxy = { v: 0 };
+    const current = parseFloat(document.getElementById('val-' + id).textContent) || 0;
+    const proxy   = { v: current };
     gsap.to(proxy, {
       v: target,
       duration: dur,
@@ -565,29 +566,42 @@ async function measurePing(samples = 8) {
 }
 
 async function measureDownload() {
-  const sizeMB = 20;
+  const sizeMB = 50;
+  const total  = sizeMB * 1024 * 1024;
   const url    = '?action=download&size=' + sizeMB + '&r=' + Math.random();
   const res    = await fetch(url, { cache: 'no-store' });
   const reader = res.body.getReader();
 
-  let loaded = 0;
-  const t0   = performance.now();
-  let lastUpdate = 0;
+  let loaded     = 0;
+  const t0       = performance.now();
+  let lastRender = 0;
+  const win      = []; // sliding window samples: [{t, b}]
 
   while (true) {
     const { done, value } = await reader.read();
     if (done) break;
     loaded += value.length;
-    const now     = performance.now();
-    const elapsed = (now - t0) / 1000;
-    if (elapsed > 0.4 && now - lastUpdate > 120) {
-      lastUpdate  = now;
-      const spd   = (loaded * 8) / (elapsed * 1024 * 1024);
+
+    const now = performance.now();
+    win.push({ t: now, b: loaded });
+    // Keep only last 2 s of samples
+    while (win.length > 1 && win[0].t < now - 2000) win.shift();
+
+    if (now - lastRender > 100 && win.length >= 2) {
+      lastRender = now;
+      const wB  = win[win.length - 1].b - win[0].b;
+      const wT  = (win[win.length - 1].t - win[0].t) / 1000;
+      const spd = wT > 0.05 ? (wB * 8) / (wT * 1024 * 1024) : 0;
+
+      // Auto-scale gauge in real time
+      if (spd > maxSpeed * 0.8) maxSpeed = Math.ceil(spd * 1.8 / 10) * 10;
+
       gaugeProxy.speed = spd;
       gaugeSpeed       = spd;
       if (gaugeTween) gaugeTween.kill();
       drawGauge();
       setVal('download', spd.toFixed(1));
+      setProgress(10 + (loaded / total) * 45); // 10 → 55 %
     }
   }
 
@@ -595,22 +609,64 @@ async function measureDownload() {
   return (loaded * 8) / (elapsed * 1024 * 1024);
 }
 
+// XHR wrapper — only XHR exposes real-time upload progress events
+function uploadRound(data, onProgress) {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    const t0  = performance.now();
+
+    xhr.upload.addEventListener('progress', e => {
+      if (e.loaded < 131072) return; // skip first 128 KB (TCP slow-start noise)
+      const elapsed = (performance.now() - t0) / 1000;
+      if (elapsed < 0.15) return;
+      const spd = (e.loaded * 8) / (elapsed * 1024 * 1024);
+      onProgress(spd, e.loaded / e.total);
+    });
+
+    xhr.addEventListener('load', () => {
+      const elapsed = (performance.now() - t0) / 1000;
+      resolve((data.byteLength * 8) / (elapsed * 1024 * 1024));
+    });
+    xhr.addEventListener('error', reject);
+
+    xhr.open('POST', '?action=upload&r=' + Math.random());
+    xhr.send(data);
+  });
+}
+
 async function measureUpload() {
   const sizeMB = 5;
   const size   = sizeMB * 1024 * 1024;
+  const rounds = 3;
 
   // Semi-random data (resist compression)
   const data = new Uint8Array(size);
   for (let i = 0; i < size; i++) data[i] = i & 0xff;
 
-  const t0 = performance.now();
-  await fetch('?action=upload&r=' + Math.random(), {
-    method: 'POST',
-    body: data,
-    cache: 'no-store',
-  });
-  const elapsed = (performance.now() - t0) / 1000;
-  return (size * 8) / (elapsed * 1024 * 1024);
+  const results = [];
+
+  for (let r = 0; r < rounds; r++) {
+    const base = 55 + r * 15; // progress: 55, 70, 85
+
+    const spd = await uploadRound(data, (speed, fraction) => {
+      // Auto-scale if needed
+      if (speed > maxSpeed * 0.8) maxSpeed = Math.ceil(speed * 1.8 / 10) * 10;
+
+      gaugeProxy.speed = speed;
+      gaugeSpeed       = speed;
+      if (gaugeTween) gaugeTween.kill();
+      drawGauge();
+      setVal('upload', speed.toFixed(1));
+      setProgress(base + fraction * 15);
+    });
+
+    results.push(spd);
+  }
+
+  // Discard slowest round (usually round 1 — TCP slow-start), average the rest
+  results.sort((a, b) => a - b);
+  const trimmed = results.length > 1 ? results.slice(1) : results;
+  return trimmed.reduce((s, v) => s + v, 0) / trimmed.length;
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -643,7 +699,7 @@ async function runTest() {
 
   setCardState('ping', 'done');
   await animateNumber('ping', ping, 0);
-  setProgress(33);
+  setProgress(10);
 
   await new Promise(r => setTimeout(r, 300));
 
@@ -663,7 +719,7 @@ async function runTest() {
   await animateGaugeTo(down, 0.8);
   await animateNumber('download', down, 1);
   setCardState('download', 'done');
-  setProgress(66);
+  setProgress(55);
 
   await new Promise(r => setTimeout(r, 400));
   await animateGaugeTo(0, 1.0);
