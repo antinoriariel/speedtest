@@ -49,7 +49,7 @@ if (isset($_GET['action']) && $_GET['action'] === 'upload') {
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>SpeedTest — KernelBros</title>
+<title>SpeedTest — AntinoriServer</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600&family=Orbitron:wght@400;700;900&display=swap" rel="stylesheet">
@@ -293,7 +293,7 @@ footer {
 <div class="container" id="app">
 
   <header style="text-align:center">
-    <div class="logo">KernelBros</div>
+    <div class="logo">Antinori</div>
     <div class="tagline">Speed Test</div>
   </header>
 
@@ -329,7 +329,7 @@ footer {
 
   <button class="btn" id="btnStart">Iniciar Test</button>
 
-  <footer>KernelBros &copy; 2025</footer>
+  <footer>Antinori &copy; 2026</footer>
 </div>
 
 <!-- GSAP for smooth animations -->
